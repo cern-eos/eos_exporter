@@ -68,6 +68,11 @@ type NSActivityCollector struct {
 	Last_60s   *prometheus.GaugeVec
 	Last_300s  *prometheus.GaugeVec
 	Last_3600s *prometheus.GaugeVec
+	ExecMean   *prometheus.GaugeVec
+	ExecSigma  *prometheus.GaugeVec
+	ExecP99    *prometheus.GaugeVec
+	ExecMax    *prometheus.GaugeVec
+	ExecTotal  *prometheus.Desc
 }
 
 type NSBatchCollector struct {
@@ -546,6 +551,47 @@ func NewNSActivityCollector(opts *CollectorOpts) *NSActivityCollector {
 			},
 			[]string{"user", "operation"},
 		),
+		ExecMean: prometheus.NewGaugeVec(
+			prometheus.GaugeOpts{
+				Namespace:   namespace,
+				Name:        "ns_stat_exec_mean_seconds",
+				Help:        "Mean execution time of the operation over its last 100 executions.",
+				ConstLabels: labels,
+			},
+			[]string{"user", "operation"},
+		),
+		ExecSigma: prometheus.NewGaugeVec(
+			prometheus.GaugeOpts{
+				Namespace:   namespace,
+				Name:        "ns_stat_exec_sigma_seconds",
+				Help:        "Standard deviation of the execution time of the operation over its last 100 executions.",
+				ConstLabels: labels,
+			},
+			[]string{"user", "operation"},
+		),
+		ExecP99: prometheus.NewGaugeVec(
+			prometheus.GaugeOpts{
+				Namespace:   namespace,
+				Name:        "ns_stat_exec_p99_seconds",
+				Help:        "99th percentile of the execution time of the operation over its last 100 executions.",
+				ConstLabels: labels,
+			},
+			[]string{"user", "operation"},
+		),
+		ExecMax: prometheus.NewGaugeVec(
+			prometheus.GaugeOpts{
+				Namespace:   namespace,
+				Name:        "ns_stat_exec_max_seconds",
+				Help:        "Maximum execution time of the operation over its last 100 executions.",
+				ConstLabels: labels,
+			},
+			[]string{"user", "operation"},
+		),
+		ExecTotal: prometheus.NewDesc(
+			prometheus.BuildFQName(namespace, "", "ns_stat_exec_seconds_total"),
+			"Cumulative execution time of the operation since the MGM started. Divide its rate by the rate of eos_ns_stat_sum_total for the mean execution time over any window.",
+			[]string{"user", "operation"}, labels,
+		),
 	}
 }
 
@@ -660,6 +706,10 @@ func (o *NSActivityCollector) collectorList() []prometheus.Collector {
 		o.Last_60s,
 		o.Last_300s,
 		o.Last_3600s,
+		o.ExecMean,
+		o.ExecSigma,
+		o.ExecP99,
+		o.ExecMax,
 	}
 }
 
@@ -1046,11 +1096,37 @@ func (o *NSActivityCollector) collectNSActivityDF() error {
 			o.Last_3600s.WithLabelValues(n.User, n.Operation).Set(last_1h)
 		}
 
+		// Execution times, reported by EOS in milliseconds
+
+		setMs(o.ExecMean, n.Exec, n.User, n.Operation)
+		setMs(o.ExecSigma, n.Sigma, n.User, n.Operation)
+		setMs(o.ExecP99, n.Exec99, n.User, n.Operation)
+		setMs(o.ExecMax, n.Max, n.User, n.Operation)
 	}
 
 	return nil
 
 } // collectNSActivityDF()
+
+// setMs sets g to the millisecond value ms, converted to seconds; an
+// unparsable value leaves g untouched.
+func setMs(g *prometheus.GaugeVec, ms string, labels ...string) {
+	if v, err := strconv.ParseFloat(ms, 64); err == nil {
+		g.WithLabelValues(labels...).Set(v / 1000)
+	}
+}
+
+// collectExecTotal sends the cumulative execution time of every operation
+// as a counter.
+func (o *NSActivityCollector) collectExecTotal(ch chan<- prometheus.Metric) {
+	for _, n := range Mdsact {
+		ms, err := strconv.ParseFloat(n.CumulExec, 64)
+		if err != nil {
+			continue
+		}
+		ch <- prometheus.MustNewConstMetric(o.ExecTotal, prometheus.CounterValue, ms/1000, n.User, n.Operation)
+	}
+}
 
 func (o *NSBatchCollector) collectNSBatchDF() error {
 
@@ -1122,6 +1198,7 @@ func (o *NSActivityCollector) Describe(ch chan<- *prometheus.Desc) {
 	for _, metric := range o.collectorList() {
 		metric.Describe(ch)
 	}
+	ch <- o.ExecTotal
 	//ch <- o.ScrubbingStateDesc
 }
 
@@ -1136,6 +1213,7 @@ func (o *NSActivityCollector) Collect(ch chan<- prometheus.Metric) {
 	for _, metric := range o.collectorList() {
 		metric.Collect(ch)
 	}
+	o.collectExecTotal(ch)
 }
 
 // Describe sends the descriptors of each NSBatchCollector related metrics we have defined

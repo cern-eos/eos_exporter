@@ -1,6 +1,9 @@
 package eosclient
 
-import "testing"
+import (
+	"context"
+	"testing"
+)
 
 func TestParseIOShapingConfig(t *testing.T) {
 	raw := `{
@@ -243,5 +246,20 @@ func TestParseIOShapingAll(t *testing.T) {
 	}
 	if stat.WriteIops != "2" {
 		t.Fatalf("expected write iops 2, got %q", stat.WriteIops)
+	}
+}
+
+func TestParseNSActivityCumulativeExec(t *testing.T) {
+	raw := "uid=all gid=all cmd=Open total=871898296 5s=345.00 60s=484.90 300s=460.13 3600s=581.13 exec=0.55 execsig=0.55 exec99=5.63 execmax=1.44 cumulexecms=1068203265.19\n"
+	c := &Client{}
+	_, act, _, err := c.parseNSsInfo(raw, "", "", context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(act) != 1 {
+		t.Fatalf("got %d activity entries, want 1", len(act))
+	}
+	if a := act[0]; a.Operation != "Open" || a.Exec != "0.55" || a.CumulExec != "1068203265.19" {
+		t.Errorf("got %+v", a)
 	}
 }
