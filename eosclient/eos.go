@@ -243,6 +243,7 @@ type NSActivityInfo struct {
 	Sigma      string
 	Exec99     string
 	Max        string
+	CumulExec  string
 }
 type NSBatchInfo struct {
 	User       string
@@ -931,6 +932,7 @@ func (c *Client) parseNSsInfo(raw string, raw_batch string, raw_human string, ct
 						kv["execsig"],
 						kv["exec99"],
 						kv["execmax"],
+						kv["cumulexecms"],
 					}
 				}
 			} else {
