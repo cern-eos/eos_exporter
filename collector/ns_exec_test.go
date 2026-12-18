@@ -78,3 +78,25 @@ func (e execOnly) Collect(ch chan<- prometheus.Metric) {
 	}
 	e.o.collectExecTotal(ch)
 }
+
+// The ns stat parser repeats the last activity entry for every line after
+// it, so Mdsact holds duplicates; the counter must still be sent once per
+// user and operation, or Gather fails and the whole scrape returns 500.
+func TestNSActivityExecTotalDuplicates(t *testing.T) {
+	e := &eosclient.NSActivityInfo{User: "all", Gid: "all", Operation: "Open", CumulExec: "1000"}
+	Mdsact = []*eosclient.NSActivityInfo{e, e, {User: "all", Gid: "all", Operation: "Stat", CumulExec: "2000"}, e}
+	defer func() { Mdsact = nil }()
+
+	o := NewNSActivityCollector(&CollectorOpts{Cluster: "eoshome-i00"})
+	registry := prometheus.NewPedanticRegistry()
+	registry.MustRegister(execOnly{o})
+	families, err := registry.Gather()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range families {
+		if f.GetName() == "eos_ns_stat_exec_seconds_total" && len(f.GetMetric()) != 2 {
+			t.Errorf("%d series, want 2", len(f.GetMetric()))
+		}
+	}
+}
