@@ -1117,13 +1117,21 @@ func setMs(g *prometheus.GaugeVec, ms string, labels ...string) {
 }
 
 // collectExecTotal sends the cumulative execution time of every operation
-// as a counter.
+// as a counter. Mdsact can hold the same entry several times (the parser
+// repeats the last activity line), and a const metric sent twice fails the
+// whole scrape, so each user and operation is sent once.
 func (o *NSActivityCollector) collectExecTotal(ch chan<- prometheus.Metric) {
+	seen := map[[2]string]bool{}
 	for _, n := range Mdsact {
+		key := [2]string{n.User, n.Operation}
+		if seen[key] {
+			continue
+		}
 		ms, err := strconv.ParseFloat(n.CumulExec, 64)
 		if err != nil {
 			continue
 		}
+		seen[key] = true
 		ch <- prometheus.MustNewConstMetric(o.ExecTotal, prometheus.CounterValue, ms/1000, n.User, n.Operation)
 	}
 }
